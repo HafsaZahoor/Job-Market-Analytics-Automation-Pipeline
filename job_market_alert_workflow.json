@@ -1,0 +1,314 @@
+{
+  "name": "Assignment 3 - Job Market Airflow KNIME Alert - EMAIL FIXED",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "job-market-alert",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "fb7081a5-29ae-4387-9535-e1623d65f587",
+      "name": "Webhook Trigger - Receive Airflow Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -900,
+        0
+      ],
+      "webhookId": "job-market-alert"
+    },
+    {
+      "parameters": {
+        "url": "={{$env.N8N_METRICS_API_URL || 'http://knime-api:8005/metrics'}}",
+        "options": {}
+      },
+      "id": "c0c263cf-fa08-49a2-902c-8476bdae83a8",
+      "name": "HTTP Request - Read Metrics API Data",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "filePath": "/files/data/processed/metrics_summary.csv"
+      },
+      "id": "7759f6b5-6e6f-4a63-a3b0-24487c371cfd",
+      "name": "Read Binary File - Optional metrics_summary.csv",
+      "type": "n8n-nodes-base.readBinaryFile",
+      "typeVersion": 1,
+      "position": [
+        -660,
+        260
+      ],
+      "disabled": true,
+      "notes": "Optional node required by assignment. The active path uses HTTP Request because it is simpler in Docker and does not need binary parsing."
+    },
+    {
+      "parameters": {
+        "keepOnlySet": false,
+        "values": {
+          "string": [
+            {
+              "name": "pipeline_status",
+              "value": "={{ $('Webhook Trigger - Receive Airflow Trigger').first().json.body.pipeline_status || $('Webhook Trigger - Receive Airflow Trigger').first().json.body.status || 'Success' }}"
+            },
+            {
+              "name": "generated_at",
+              "value": "={{ $('Webhook Trigger - Receive Airflow Trigger').first().json.body.generated_at || new Date().toISOString() }}"
+            }
+          ],
+          "number": [
+            {
+              "name": "total_cleaned_jobs",
+              "value": "={{ Number($json.metrics.total_clean_ai_ml_data_jobs || $('Webhook Trigger - Receive Airflow Trigger').first().json.body.total_cleaned_jobs || 0) }}"
+            },
+            {
+              "name": "average_salary_usd",
+              "value": "={{ Number($json.metrics.average_salary_usd_overall || $('Webhook Trigger - Receive Airflow Trigger').first().json.body.average_salary_usd || 0) }}"
+            }
+          ]
+        }
+      },
+      "id": "bf56e537-ff34-4517-8675-dc5624c1aa26",
+      "name": "Set - Format Summary Values",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 2,
+      "position": [
+        -420,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const webhook = $('Webhook Trigger - Receive Airflow Trigger').first().json.body || {};\nconst api = $('HTTP Request - Read Metrics API Data').first().json || {};\nconst metrics = api.metrics || {};\nconst status = webhook.pipeline_status || webhook.status || $json.pipeline_status || 'Success';\nconst totalJobs = metrics.total_clean_ai_ml_data_jobs || webhook.total_cleaned_jobs || $json.total_cleaned_jobs || 0;\nconst avgSalary = metrics.average_salary_usd_overall || webhook.average_salary_usd || $json.average_salary_usd || 'N/A';\nconst remoteJobs = metrics.remote_status_remote || webhook.remote_ratio?.remote || 0;\nconst topSource = metrics.highest_relevant_source || 'N/A';\nconst topCategory = metrics.highest_opening_category || 'N/A';\nconst message = `Job Market Assignment 3 Pipeline ${status}\\nClean AI/ML/Data Jobs: ${totalJobs}\\nAverage Salary USD: ${avgSalary}\\nRemote Jobs: ${remoteJobs}\\nTop Source: ${topSource}\\nTop Category: ${topCategory}\\nGenerated At: ${webhook.generated_at || new Date().toISOString()}`;\nreturn [{ json: { ...webhook, ...$json, metrics, pipeline_status: status, notification_message: message, total_cleaned_jobs: totalJobs, average_salary_usd: avgSalary, top_source: topSource, top_category: topCategory } }];"
+      },
+      "id": "c15b2a7b-19b2-4023-b474-e55c91e61032",
+      "name": "Function - Create Custom Message Text",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -180,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json.pipeline_status}}",
+              "operation": "equal",
+              "value2": "Success"
+            }
+          ]
+        }
+      },
+      "id": "3014a290-fd5d-49ad-af85-ff0478914d39",
+      "name": "IF - Check Success or Failed Pipeline Status",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        80,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": "PUT_GOOGLE_SHEET_ID_HERE",
+        "sheetName": "Pipeline Logs",
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        }
+      },
+      "id": "786ae538-1439-4ddc-8c7a-e8e60594f8b0",
+      "name": "Google Sheets - Optional Store Metrics Logs",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [
+        600,
+        300
+      ],
+      "disabled": true,
+      "notes": "Optional assignment node. Configure Google credentials and Sheet ID if you want to log metrics."
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'success', email_attempted: true, message: $('Function - Create Custom Message Text').first().json.notification_message, metrics: $('Function - Create Custom Message Text').first().json.metrics } }}",
+        "options": {}
+      },
+      "id": "fa2e1d57-f67a-4276-b6f0-03167be9d282",
+      "name": "Respond to Webhook - Success",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        600,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'failed', email_attempted: true, message: $('Function - Create Custom Message Text').first().json.notification_message, metrics: $('Function - Create Custom Message Text').first().json.metrics } }}",
+        "options": {}
+      },
+      "id": "253380cb-8914-4c18-893f-eb377531fe7f",
+      "name": "Respond to Webhook - Failed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        600,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{$env.N8N_NOTIFY_EMAIL_FROM || 'airflow-assignment@example.com'}}",
+        "toEmail": "={{$env.N8N_NOTIFY_EMAIL_TO || 'your-email@example.com'}}",
+        "subject": "={{'Assignment 3 Job Market Pipeline ' + $('Function - Create Custom Message Text').first().json.pipeline_status}}",
+        "emailFormat": "text",
+        "text": "={{$('Function - Create Custom Message Text').first().json.notification_message}}",
+        "options": {}
+      },
+      "id": "b02080d4-af1a-45a2-be92-d0c9c7e083fd",
+      "name": "Email Send - Success Notification",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [
+        340,
+        -120
+      ],
+      "notes": "Enabled email notification. Add SMTP/Gmail credentials in n8n. It uses N8N_NOTIFY_EMAIL_TO and N8N_NOTIFY_EMAIL_FROM from .env."
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{$env.N8N_NOTIFY_EMAIL_FROM || 'airflow-assignment@example.com'}}",
+        "toEmail": "={{$env.N8N_NOTIFY_EMAIL_TO || 'your-email@example.com'}}",
+        "subject": "={{'Assignment 3 Job Market Pipeline FAILED'}}",
+        "emailFormat": "text",
+        "text": "={{$('Function - Create Custom Message Text').first().json.notification_message}}",
+        "options": {}
+      },
+      "id": "03e0c888-6b4f-4f79-bb34-3cbdd506d17d",
+      "name": "Email Send - Failed Notification",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [
+        340,
+        120
+      ],
+      "notes": "Enabled email notification for failed pipeline status. Add SMTP/Gmail credentials in n8n."
+    }
+  ],
+  "connections": {
+    "Webhook Trigger - Receive Airflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request - Read Metrics API Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request - Read Metrics API Data": {
+      "main": [
+        [
+          {
+            "node": "Set - Format Summary Values",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set - Format Summary Values": {
+      "main": [
+        [
+          {
+            "node": "Function - Create Custom Message Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Function - Create Custom Message Text": {
+      "main": [
+        [
+          {
+            "node": "IF - Check Success or Failed Pipeline Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Check Success or Failed Pipeline Status": {
+      "main": [
+        [
+          {
+            "node": "Email Send - Success Notification",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Email Send - Failed Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Send - Success Notification": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook - Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Send - Failed Notification": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook - Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "8f533c50-9a9d-4f20-a7ec-d07dc7506047",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    {
+      "name": "assignment3"
+    },
+    {
+      "name": "airflow"
+    },
+    {
+      "name": "knime"
+    }
+  ]
+}
